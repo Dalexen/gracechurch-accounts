@@ -129,8 +129,8 @@ ${pending ? flash(`${pending} app${pending === 1 ? ' is' : 's are'} waiting to b
   <div class="cl-box-body">
     <form method="post" action="/people" class="ga-form" autocomplete="off">
       ${hidden(csrf)}
-      <label class="cl-field"><span>Name:</span><input class="cl-input" name="displayName" placeholder="Jane Bennet" maxlength="80" required></label>
-      <label class="cl-field"><span>User name:</span><input class="cl-input" name="username" placeholder="jane" pattern="[a-z0-9][a-z0-9._\\-]{0,40}" maxlength="41" autocapitalize="none" spellcheck="false" required></label>
+      <label class="cl-field"><span>Name:</span><input class="cl-input" name="displayName" placeholder="Alex Morgan" maxlength="80" required></label>
+      <label class="cl-field"><span>User name:</span><input class="cl-input" name="username" placeholder="alex" pattern="[a-z0-9][a-z0-9._\\-]{0,40}" maxlength="41" autocapitalize="none" spellcheck="false" required></label>
       ${webmail ? `<label class="ga-check"><input type="checkbox" name="mailbox" checked> Give them an email address (<span class="cl-code">user name@${esc(mailDomain || 'your mail domain')}</span>) in WebMail</label>` : `<p class="cl-small cl-muted">${apps.webmailJoined ? 'Allow WebMail on the Apps page to give people email addresses from here.' : 'Connect WebMail (set WEBMAIL_URL, and ACCOUNTS_URL in WebMail) to give people email addresses from here.'}</p>`}
       <fieldset class="ga-fieldset"><legend>Password</legend>
         <label class="ga-check"><input type="radio" name="mode" value="otp" checked> Make a one-time password (they choose their own when they first sign in)</label>
