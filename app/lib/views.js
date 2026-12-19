@@ -208,7 +208,7 @@ function appsPage({ csrf, apps, flashMsg, flashKind, selfUrl, pending }) {
   const list = [...apps].sort((a, b) => (order[a.status] - order[b.status]) || a.name.localeCompare(b.name));
   const rows = list.map((a) => `<tr class="${a.status === 'pending' ? 'ga-pending' : ''}">
     <td class="nowrap">${appLogo(a.app)} <b>${esc(a.name)}</b><div class="cl-small cl-muted">${esc(P.appInfo(a.app).about || a.app)}</div></td>
-    <td class="cl-code">${esc(a.ip)}</td>
+    <td>${/^172\.(1[6-9]|2\d|3[01])\./.test(a.ip) ? 'This server' : `<span class="cl-code">${esc(a.ip)}</span>`}</td>
     <td>${a.status === 'approved' ? pill('Allowed', 'ok') : a.status === 'pending' ? pill('Waiting', 'warn') : pill('Refused', 'bad')}</td>
     <td class="nowrap cl-small cl-muted">${a.lastSeen ? esc(fmtTime(a.lastSeen)) : ''}</td>
     <td class="actions nowrap">

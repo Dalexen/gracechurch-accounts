@@ -47,6 +47,9 @@ const auth = signin.create({
   cookie: 'ga_session',
   dataDir: config.DATA_DIR,
   page: V.signinPage,
+  intro: webmail.configured()
+    ? 'Sign in with your home account: the same user name and password as WebMail.</p><p class="cl-small cl-muted">Administrator? Use the user name <strong>admin</strong> and the WebMail admin password.'
+    : 'Sign in with your home account.</p><p class="cl-small cl-muted">Administrator? Use the user name <strong>admin</strong>.',
   verify: async (username, password) => {
     const r = await P.verify(username, password);
     if (!r.ok) return { ok: false, error: r.error };
