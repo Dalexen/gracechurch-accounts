@@ -98,7 +98,8 @@ function roleSelect(appId, role, disabled) {
 
 // People: everyone, and a form to add someone.
 function peoplePage({ csrf, people, apps, webmail, mailDomain, flashMsg, flashKind, otp, pending }) {
-  const appIds = Object.keys(P.APPS);
+  const all = P.allApps();
+  const appIds = Object.keys(all);
   const rows = people.map((p) => {
     const allowed = appIds.filter((a) => P.roleFor(p, a) !== 'none');
     const last = Object.values(p.seen || {}).sort().pop();
@@ -111,7 +112,7 @@ function peoplePage({ csrf, people, apps, webmail, mailDomain, flashMsg, flashKi
     </tr>`;
   }).join('');
   const appChecks = appIds.filter((a) => a !== 'accounts').map((a) => {
-    const info = P.APPS[a];
+    const info = all[a];
     return `<label class="ga-check"><input type="checkbox" name="app_${a}" ${info.adminOnly ? '' : 'checked'}> ${appLogo(a)} ${esc(info.name)}${info.adminOnly ? ' <span class="cl-small cl-muted">(as administrator)</span>' : ''}</label>`;
   }).join('');
   return shell('People', 'people', `
@@ -146,9 +147,10 @@ ${pending ? flash(`${pending} app${pending === 1 ? ' is' : 's are'} waiting to b
 // One person: details, access, password, turn off, remove.
 function personPage({ csrf, p, webmail, flashMsg, flashKind, otp, pending }) {
   const isAdmin = p.username === 'admin';
-  const appIds = Object.keys(P.APPS);
+  const all = P.allApps();
+  const appIds = Object.keys(all);
   const access = appIds.map((a) => `<tr>
-    <td class="nowrap">${appLogo(a)} <b>${esc(P.APPS[a].name)}</b> <span class="cl-small cl-muted">${esc(P.APPS[a].about)}</span></td>
+    <td class="nowrap">${appLogo(a)} <b>${esc(all[a].name)}</b> <span class="cl-small cl-muted">${esc(all[a].about)}</span></td>
     <td>${roleSelect(a, P.roleFor(p, a), isAdmin)}</td>
     <td class="nowrap cl-small cl-muted">${(p.seen || {})[a] ? 'Last sign-in ' + esc(fmtTime(p.seen[a])) : ''}</td>
   </tr>`).join('');
@@ -248,7 +250,8 @@ function activityPage({ csrf, log, pending }) {
 
 // My account: for everyone. Choose a password (forced after a one-time password).
 function mePage({ csrf, p, admin, webmail, flashMsg, flashKind, forced, pending }) {
-  const appIds = Object.keys(P.APPS).filter((a) => P.roleFor(p, a) !== 'none');
+  const all = P.allApps();
+  const appIds = Object.keys(all).filter((a) => P.roleFor(p, a) !== 'none');
   const isAdmin = p.username === 'admin';
   const canChange = !(isAdmin && webmail.configured) && (!p.mailbox || webmail.linked);
   return shell('My account', 'me', `
@@ -260,7 +263,7 @@ ${forced ? flash('You signed in with a one-time password. Choose your own passwo
     <table class="ga-facts"><tbody>
       <tr><th>User name</th><td class="cl-code">${esc(p.username)}</td></tr>
       ${p.email ? `<tr><th>Email</th><td class="cl-code">${esc(p.email)}</td></tr>` : ''}
-      <tr><th>Your apps</th><td>${appIds.map((a) => `<span class="ga-appname">${appLogo(a)} ${esc(P.APPS[a].name)}</span>`).join(' ') || '<span class="cl-muted">None yet</span>'}</td></tr>
+      <tr><th>Your apps</th><td>${appIds.map((a) => `<span class="ga-appname">${appLogo(a)} ${esc(all[a].name)}</span>`).join(' ') || '<span class="cl-muted">None yet</span>'}</td></tr>
     </tbody></table>
   </div>
 </div>
@@ -280,15 +283,85 @@ ${forced ? flash('You signed in with a one-time password. Choose your own passwo
 }
 
 // First start without WebMail: create the admin password.
-function setupPage({ csrf, error }) {
-  return signinPage('Welcome to Accounts', `<p>Create the administrator's password. You sign in with the user name <strong>admin</strong>.</p>${flash(error, 'error')}
-<form method="post" action="/setup" autocomplete="off">
+// ---- First-use setup ----
+// The steps, as a row of labels at the top of each first-use page.
+function stepper(on) {
+  const steps = [['start', 'Welcome'], ['admin', 'Administrator'], ['apps', 'Apps'], ['people', 'People']];
+  const at = steps.findIndex((x) => x[0] === on);
+  return `<ol class="cl-stepper">${steps.map(([id, label], i) => `<li class="${i === at ? 'on' : i < at ? 'done' : ''}">${i + 1}. ${label}</li>`).join('')}</ol>`;
+}
+
+// Before anyone can sign in: welcome, then how the administrator signs in.
+function welcomeStartPage({ csrf, step, error, webmailUrl = '' }) {
+  if (step !== 'admin') {
+    return signinPage('Welcome to Accounts', `${stepper('start')}
+<p><b>${esc(BRAND)}</b> keeps one list of the people in your home and which home apps each of them may use: WebMail, Arcade, Podcasts, Wiki, Backups, NetBoot, Network, Virtual Machines, and any app built with the Accounts API.</p>
+<ul class="cl-welcome-next">
+  <li>One user name and password for every app.</li>
+  <li>Choose, per person, which apps they can use, and as what.</li>
+  <li>One-time passwords for new people: they choose their own at their first sign-in, in any app.</li>
+  <li>Every app keeps working on its own if Accounts is off.</li>
+</ul>
+<p><a class="cl-btn cl-btn-primary" href="/welcome?step=admin">Get started</a></p>`, { wide: true });
+  }
+  return signinPage('Set up the administrator', `${stepper('admin')}${flash(error, 'error')}
+<h2 class="cl-welcome-h">If you use WebMail</h2>
+<p class="cl-small cl-muted">People with a mailbox then sign in everywhere with their WebMail password, and the administrator with WebMail's admin password. You can also give new people an email address from here.</p>
+<form method="post" action="/welcome/webmail" autocomplete="off">
   ${hidden(csrf)}
-  <label class="cl-field"><span>Password:</span><input name="password" type="password" autocomplete="new-password" minlength="10" required autofocus></label>
+  <label class="cl-field"><span>WebMail address:</span><input name="webmailUrl" value="${esc(webmailUrl)}" placeholder="http://192.168.1.10:8085" inputmode="url" autocapitalize="none" spellcheck="false" required></label>
+  <p><button class="cl-btn" type="submit">Use WebMail</button></p>
+</form>
+<h2 class="cl-welcome-h">Or Accounts on its own</h2>
+<p class="cl-small cl-muted">Choose the administrator's password. You sign in with the user name <b>admin</b>.</p>
+<form method="post" action="/welcome/admin" autocomplete="off">
+  ${hidden(csrf)}
+  <label class="cl-field"><span>Password:</span><input name="password" type="password" autocomplete="new-password" minlength="10" required></label>
   <label class="cl-field"><span>Retype password:</span><input name="confirm" type="password" autocomplete="new-password" minlength="10" required></label>
   <p><button class="cl-btn cl-btn-primary" type="submit">Create</button></p>
-</form>
-<p class="cl-small cl-muted">To use the WebMail admin password instead, set WEBMAIL_URL in the app's settings.</p>`);
+</form>`, { wide: true });
+}
+
+// Signed in: connecting the apps.
+function welcomeAppsPage({ csrf, apps, selfUrl, webmail, flashMsg, flashKind, pending }) {
+  const list = [...apps].sort((a, b) => a.name.localeCompare(b.name));
+  const rows = list.map((a) => `<tr>
+    <td class="nowrap">${appLogo(a.app)} <b>${esc(a.name)}</b></td>
+    <td>${a.status === 'approved' ? pill('Allowed', 'ok') : a.status === 'pending' ? pill('Waiting', 'warn') : pill('Refused', 'bad')}</td>
+    <td class="actions">${a.status !== 'approved' ? `<form method="post" action="/apps/${esc(a.id)}/allow" class="ga-inline">${hidden(csrf)}<input type="hidden" name="back" value="/welcome/apps"><button class="cl-btn cl-btn-small cl-btn-primary" type="submit">Allow</button></form>` : ''}</td>
+  </tr>`).join('');
+  return shell('Set up: apps', '', `${stepper('apps')}${flash(flashMsg, flashKind)}
+<div class="cl-box">
+  <div class="cl-box-title">Connect your apps</div>
+  <div class="cl-box-body">
+    <p>Each home app connects by itself once it knows where Accounts is. Accounts' address: <span class="cl-code">${esc(selfUrl)}</span></p>
+    <ol class="cl-steps">
+      <li><b>A new app:</b> on its first-use screen, choose <b>Sign in with your home accounts</b> and type the address above.</li>
+      <li><b>An app that's already running:</b> set <span class="cl-code">ACCOUNTS_URL</span> to the address above in its settings (ZimaOS: the app's Settings) and save.</li>
+      <li>Within a minute it appears below as <b>Waiting</b>. Press <b>Allow</b> for the apps you recognise.</li>
+    </ol>
+    ${webmail.configured ? `<p class="cl-small cl-muted">WebMail: ${esc(webmail.url)} &mdash; ${webmail.linked ? 'connected, so you can give new people an email address.' : 'connect it too (set ACCOUNTS_URL in WebMail), and allow it here, to give new people an email address.'}</p>` : ''}
+  </div>
+  ${list.length ? `<table class="cl-table"><thead><tr><th>App</th><th>Status</th><th></th></tr></thead><tbody>${rows}</tbody></table>` : '<div class="cl-box-body"><p class="cl-muted">No app has asked to connect yet. This list updates when you reload the page.</p></div>'}
+</div>
+<p><a class="cl-btn cl-btn-primary" href="/welcome/people">Next: people</a> <a class="cl-btn" href="/welcome/apps">Reload</a></p>`, { csrf, admin: true, pending });
+}
+
+// Signed in: adding people, then done.
+function welcomePeoplePage({ csrf, people, pending }) {
+  const others = people.filter((p) => p.username !== 'admin');
+  return shell('Set up: people', '', `${stepper('people')}
+<div class="cl-box">
+  <div class="cl-box-title">Add the people in your home</div>
+  <div class="cl-box-body">
+    <p>${others.length ? `${others.length} ${others.length === 1 ? 'person is' : 'people are'} on the list already (from WebMail, or added here).` : 'Nobody is on the list yet besides the administrator.'}</p>
+    <ol class="cl-steps">
+      <li>On the <b>People</b> page, add each person with a name, a user name and the apps they can use.</li>
+      <li>Give them the one-time password Accounts shows. At their first sign-in, in any app, they choose their own.</li>
+    </ol>
+  </div>
+</div>
+<form method="post" action="/welcome/finish">${hidden(csrf)}<button class="cl-btn cl-btn-primary" type="submit">Finish and open People</button></form>`, { csrf, admin: true, pending });
 }
 
 function errorPage({ csrf, admin, title, message }) {
@@ -296,11 +369,11 @@ function errorPage({ csrf, admin, title, message }) {
 }
 
 // The sign-in page design, used by lib/signin.js for its forms.
-function signinPage(title, inner) {
+function signinPage(title, inner, { wide = false } = {}) {
   return page(title, `
 <div class="cl-signin-page">
   <div class="cl-signin-brand">${brandHtml()}</div>
-  <div class="cl-signin-card">
+  <div class="cl-signin-card${wide ? ' wide' : ''}">
     <h1>${esc(title)}</h1>
     <div class="cl-box-body">${inner}</div>
   </div>
@@ -308,4 +381,4 @@ function signinPage(title, inner) {
 </div>`);
 }
 
-module.exports = { signinPage, setupPage, peoplePage, personPage, appsPage, activityPage, mePage, errorPage };
+module.exports = { signinPage, welcomeStartPage, welcomeAppsPage, welcomePeoplePage, peoplePage, personPage, appsPage, activityPage, mePage, errorPage };

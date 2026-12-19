@@ -30,12 +30,29 @@ const APPS = {
   backups: { name: 'Backups', logo: 'backups', adminOnly: false, about: 'Time Machine for Macs' },
   netboot: { name: 'NetBoot', logo: 'netboot', adminOnly: true, about: 'Network booting' },
   network: { name: 'Network', logo: 'network', adminOnly: true, about: '.local names' },
+  vms: { name: 'Virtual Machines', logo: 'vms', adminOnly: false, about: 'Virtual machines' },
   accounts: { name: 'Accounts', logo: 'accounts', adminOnly: false, about: 'These pages' },
 };
 const ROLES = ['none', 'user', 'admin'];
 const RESERVED = new Set(['admin', 'administrator', 'root', 'postmaster', 'abuse', 'hostmaster', 'webmaster', 'mailer-daemon', 'noreply', 'no-reply']);
 
-const appInfo = (appId) => APPS[appId] || { name: appId, logo: 'network', adminOnly: false, about: '' };
+// Apps built with the Accounts API (https://github.com/Dalexen/gracechurch-accounts-api)
+// describe themselves when they ask to connect; once allowed they are listed
+// next to the home apps, so each person's access to them can be chosen.
+function customApps() {
+  const out = {};
+  for (const a of Object.values(store.load().apps)) {
+    if (APPS[a.app] || a.status !== 'approved' || out[a.app]) continue;
+    out[a.app] = { name: a.name || a.app, logo: 'network', adminOnly: Boolean(a.adminOnly), about: a.about || 'Connected app', custom: true };
+  }
+  return out;
+}
+// Every app to show: the home apps (Accounts last), then the allowed others.
+function allApps() {
+  const { accounts, ...rest } = APPS;
+  return { ...rest, ...customApps(), accounts };
+}
+const appInfo = (appId) => APPS[appId] || customApps()[appId] || { name: appId, logo: 'network', adminOnly: false, about: '' };
 
 // What `person` may do in `appId`: "none", "user" or "admin".
 function roleFor(person, appId) {
@@ -49,7 +66,7 @@ function roleFor(person, appId) {
 }
 // The roles a new person gets: every app for everyone, except the admin-only ones.
 function defaultRoles() {
-  return Object.fromEntries(Object.entries(APPS).map(([id, a]) => [id, a.adminOnly ? 'none' : 'user']));
+  return Object.fromEntries(Object.entries(allApps()).map(([id, a]) => [id, a.adminOnly ? 'none' : 'user']));
 }
 
 // A tidy user name, or '' if it isn't one.
@@ -101,6 +118,15 @@ async function verify(typed, password) {
   if (!name || !password) return { ok: false, status: 400, error: 'Enter your user name and password.' };
   let person = find(name);
   const wrong = { ok: false, status: 401, error: "That user name or password isn't right." };
+
+  // A one-time password made here is checked here, whatever WebMail says, so
+  // the person can choose their own password in Accounts or in any app.
+  if (person && person.mustChange && person.verifier && person.username !== 'admin' && scryptVerify(password, person.verifier)) {
+    if (person.otpExpires && Date.now() > Date.parse(person.otpExpires)) {
+      return { ok: false, status: 401, error: 'That one-time password has expired. Ask your administrator for a new one.' };
+    }
+    return finish(person);
+  }
 
   // Mailbox people, the administrator (with WebMail) and names we don't know
   // yet (perhaps a mailbox added in WebMail a minute ago): ask WebMail first.
@@ -184,4 +210,4 @@ async function reconcile({ force = false } = {}) {
   return { ok: true };
 }
 
-module.exports = { APPS, ROLES, RESERVED, appInfo, roleFor, defaultRoles, cleanUsername, find, verify, seen, setPassword, reconcile, upsertFromWebmail, learn };
+module.exports = { APPS, allApps, ROLES, RESERVED, appInfo, roleFor, defaultRoles, cleanUsername, find, verify, seen, setPassword, reconcile, upsertFromWebmail, learn };

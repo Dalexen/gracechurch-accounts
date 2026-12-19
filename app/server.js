@@ -47,9 +47,9 @@ const auth = signin.create({
   cookie: 'ga_session',
   dataDir: config.DATA_DIR,
   page: V.signinPage,
-  intro: webmail.configured()
+  intro: () => (webmail.configured()
     ? 'Sign in with your home account: the same user name and password as WebMail.</p><p class="cl-small cl-muted">Administrator? Use the user name <strong>admin</strong> and the WebMail admin password.'
-    : 'Sign in with your home account.</p><p class="cl-small cl-muted">Administrator? Use the user name <strong>admin</strong>.',
+    : 'Sign in with your home account.</p><p class="cl-small cl-muted">Administrator? Use the user name <strong>admin</strong>.'),
   verify: async (username, password) => {
     const r = await P.verify(username, password);
     if (!r.ok) return { ok: false, error: r.error };
@@ -121,6 +121,9 @@ async function api(req, res, p) {
     const app = String(b.app || '').toLowerCase();
     const name = String(b.name || '').trim().slice(0, 40) || app;
     const keyHash = String(b.keyHash || '').toLowerCase();
+    // Apps from the Accounts API may say what they are, and that only administrators use them.
+    const about = String(b.about || '').trim().slice(0, 60);
+    const adminOnly = b.adminOnly === true;
     if (!/^[a-f0-9]{12}$/.test(id) || !/^[a-z0-9-]{1,30}$/.test(app) || !/^[a-f0-9]{64}$/.test(keyHash)) return U.json(res, { error: 'Bad request.' }, 400);
     const apps = store.load().apps;
     const known = apps[id];
@@ -128,7 +131,7 @@ async function api(req, res, p) {
     if (!known) {
       if (Object.values(apps).filter((a) => a.status === 'pending').length >= MAX_PENDING) return U.json(res, { error: 'Too many apps are waiting. Allow or refuse some first.' }, 429);
       store.update((s) => {
-        s.apps[id] = { id, app, name, keyHash, status: 'pending', ip, firstSeen: new Date().toISOString(), lastSeen: new Date().toISOString() };
+        s.apps[id] = { id, app, name, keyHash, about, adminOnly, status: 'pending', ip, firstSeen: new Date().toISOString(), lastSeen: new Date().toISOString() };
       });
       store.event(`${name} at ${ip} asked to connect`);
     }
@@ -172,7 +175,34 @@ async function api(req, res, p) {
     const role = P.roleFor(person, app.app);
     const appName = P.appInfo(app.app).name || app.name;
     if (role === 'none') return U.json(res, { ok: false, error: `${person.displayName} can't use ${appName}. Ask your administrator.` }, 403);
-    if (person.mustChange) return U.json(res, { ok: false, error: `Sign in to ${person.mailbox ? 'WebMail' : 'Accounts'} first and choose your own password.` }, 403);
+    // A right one-time password: the app asks for a new one and sends it to /api/auth/choose.
+    if (person.mustChange) return U.json(res, { ok: false, code: 'choose-password', error: 'You signed in with a one-time password. Choose your own password to finish.' }, 403);
+    P.seen(person, app.app);
+    return U.json(res, { ok: true, user: { username: person.username, displayName: person.displayName, email: person.email || '', role } });
+  }
+
+  // Choosing your own password after a one-time password, from any app's sign-in page.
+  if (p === '/api/auth/choose' && req.method === 'POST') {
+    if (!app || app.status !== 'approved') return U.json(res, { ok: false, code: 'app-not-allowed', error: 'This app is not allowed in Accounts.' }, 403);
+    const b = await U.readJson(req);
+    const username = String(b.username || '').trim().toLowerCase();
+    const key = `${ip}|${username}`;
+    if (U.rateLimited(key) || U.rateLimited(ip, 30)) return U.json(res, { ok: false, error: 'Too many tries. Wait five minutes and try again.' }, 429);
+    const r = await P.verify(username, b.password);
+    if (!r.ok) {
+      if (r.status === 401) { U.noteFailure(key); U.noteFailure(ip); }
+      return U.json(res, { ok: false, error: r.error }, r.status === 503 ? 422 : (r.status || 401));
+    }
+    const person = r.person;
+    if (!person.mustChange) return U.json(res, { ok: false, error: 'Your password is already chosen. Sign in with it.' }, 409);
+    const newPassword = String(b.newPassword || '');
+    const problem = U.passwordProblem(newPassword);
+    if (problem) return U.json(res, { ok: false, code: 'weak-password', error: problem }, 422);
+    try { await P.setPassword(person, newPassword); } catch (e) { return U.json(res, { ok: false, error: e.message }, 422); }
+    const appName = P.appInfo(app.app).name || app.name;
+    store.event(`${person.displayName} (${person.username}) chose their password in ${appName}`);
+    const role = P.roleFor(person, app.app);
+    if (role === 'none') return U.json(res, { ok: false, error: `Your password is saved, but ${person.displayName} can't use ${appName}. Ask your administrator.` }, 403);
     P.seen(person, app.app);
     return U.json(res, { ok: true, user: { username: person.username, displayName: person.displayName, email: person.email || '', role } });
   }
@@ -199,7 +229,7 @@ async function api(req, res, p) {
 // Each app's access from a person's form: role_<app> drop-downs.
 function rolesFromForm(form, person) {
   const roles = { ...(person.roles || {}) };
-  for (const appId of Object.keys(P.APPS)) {
+  for (const appId of Object.keys(P.allApps())) {
     const v = form['role_' + appId];
     if (P.ROLES.includes(v)) roles[appId] = v;
   }
@@ -245,6 +275,23 @@ async function pages(req, res, url, s, csrf) {
     return U.html(res, V.errorPage({ csrf, admin, title: 'Not allowed', message: 'Only administrators can open this page.' }), 403);
   }
 
+  // ---- First-use setup, after the administrator signs in ----
+  if (!store.load().onboarded && p === '/' && req.method === 'GET') return U.redirect(res, '/welcome/apps');
+  if ((p === '/welcome' || p === '/welcome/apps') && req.method === 'GET') {
+    const st = store.load();
+    const f = takeFlash(s);
+    return U.html(res, V.welcomeAppsPage({ csrf, apps: Object.values(st.apps), selfUrl: selfUrl(req), webmail: { configured: webmail.configured(), linked: webmail.linked(), url: webmail.base() }, flashMsg: f.msg, flashKind: f.kind, pending }));
+  }
+  if (p === '/welcome/people' && req.method === 'GET') {
+    return U.html(res, V.welcomePeoplePage({ csrf, people: Object.values(store.load().people), pending }));
+  }
+  if (p === '/welcome/finish' && req.method === 'POST') {
+    store.update((st) => { st.onboarded = true; });
+    store.event('Finished first-use setup');
+    setFlash(s, 'Accounts is set up. Add people below whenever you like.');
+    return U.redirect(res, '/');
+  }
+
   // ---- People ----
   if (p === '/' && req.method === 'GET') {
     P.reconcile().catch((e) => console.error('comparing with WebMail:', e.message));
@@ -274,7 +321,7 @@ async function pages(req, res, url, s, csrf) {
       try { const r = await webmail.createMailbox({ username, displayName, password, oneTime }); email = r.email; warning = r.warning || ''; } catch (e) { return back(`The mailbox couldn't be made: ${e.message}`); }
     }
     const roles = {};
-    for (const [appId, info] of Object.entries(P.APPS)) {
+    for (const [appId, info] of Object.entries(P.allApps())) {
       if (appId === 'accounts') roles[appId] = 'user';
       else roles[appId] = form['app_' + appId] === 'on' ? (info.adminOnly ? 'admin' : 'user') : 'none';
     }
@@ -370,7 +417,7 @@ async function pages(req, res, url, s, csrf) {
       setFlash(s, am[2] === 'allow' ? `${a.name} is allowed. It starts using Accounts within a minute.` : `${a.name} was refused.`);
       if (a.app === 'webmail' && a.status === 'approved') P.reconcile({ force: true }).catch((e) => console.error('comparing with WebMail:', e.message));
     }
-    return U.redirect(res, '/apps');
+    return U.redirect(res, form.back === '/welcome/apps' ? '/welcome/apps' : '/apps');
   }
 
   // ---- Activity ----
@@ -382,21 +429,40 @@ async function pages(req, res, url, s, csrf) {
 }
 
 // ---------------------------------------------------------------------------
-// First start without WebMail: the administrator's password.
+// First-use setup, before anyone can sign in: welcome, then how the
+// administrator signs in (WebMail's admin password, or one made here).
+// After signing in, the administrator continues at /welcome/apps (above).
 // ---------------------------------------------------------------------------
 const needsSetup = () => !webmail.configured() && !store.load().people.admin.verifier;
 
-async function setup(req, res) {
-  if (!needsSetup()) return U.redirect(res, '/');
+async function welcome(req, res, url) {
+  const p = url.pathname;
   const csrf = U.csrfToken(req, res);
-  if (req.method !== 'POST') return U.html(res, V.setupPage({ csrf }));
+  if (req.method === 'GET') {
+    const step = url.searchParams.get('step') === 'admin' ? 'admin' : 'start';
+    return U.html(res, V.welcomeStartPage({ csrf, step }));
+  }
   const f = await U.readForm(req);
-  if (!U.csrfOk(req, f.csrf)) return U.html(res, V.setupPage({ csrf, error: 'This page expired. Try again.' }), 400);
-  const problem = U.passwordProblem(f.password) || (f.password !== f.confirm ? "The two passwords don't match." : null);
-  if (problem) return U.html(res, V.setupPage({ csrf, error: problem }), 400);
-  await P.setPassword(store.load().people.admin, f.password);
-  store.event('Created the administrator\u2019s password');
-  return U.redirect(res, '/login');
+  const again = (error, step = 'admin') => U.html(res, V.welcomeStartPage({ csrf, step, error, webmailUrl: f.webmailUrl }), 400);
+  if (!U.csrfOk(req, f.csrf)) return again('This page expired. Try again.');
+  if (p === '/welcome/webmail') {
+    let u;
+    try { u = new URL(String(f.webmailUrl || '').trim()); } catch { return again('Type WebMail\u2019s whole address, for example http://192.168.1.10:8085'); }
+    if (!/^https?:$/.test(u.protocol) || u.username || u.password) return again('Use an address that starts with http:// or https://');
+    const addr = (u.origin + u.pathname).replace(/\/+$/, '');
+    if (!(await webmail.answers(addr))) return again(`WebMail didn't answer at ${addr}. Check the address and that WebMail is running.`);
+    store.update((st) => { st.settings.webmailUrl = addr; });
+    store.event(`Connected to WebMail at ${addr}`);
+    return U.redirect(res, '/login?next=' + encodeURIComponent('/welcome/apps'));
+  }
+  if (p === '/welcome/admin') {
+    const problem = U.passwordProblem(f.password) || (f.password !== f.confirm ? "The two passwords don't match." : null);
+    if (problem) return again(problem);
+    await P.setPassword(store.load().people.admin, f.password);
+    store.event('Created the administrator\u2019s password');
+    return U.redirect(res, '/login?next=' + encodeURIComponent('/welcome/apps'));
+  }
+  return U.redirect(res, '/welcome');
 }
 
 // ---------------------------------------------------------------------------
@@ -415,8 +481,11 @@ const server = http.createServer(async (req, res) => {
       return U.send(res, 200, fs.readFileSync(path.join(PUBLIC, file)), { 'Content-Type': type, 'Cache-Control': 'public, max-age=300' });
     }
     if (p.startsWith('/api/')) return await api(req, res, p);
-    if (p === '/setup') return await setup(req, res);
-    if (needsSetup() && p !== '/login') return U.redirect(res, '/setup');
+    if (p === '/setup') return U.redirect(res, '/welcome');
+    if (needsSetup()) {
+      if (p === '/welcome' || p === '/welcome/admin' || p === '/welcome/webmail') return await welcome(req, res, url);
+      if (p !== '/login') return U.redirect(res, '/welcome');
+    }
     if (await auth.handle(req, res, url)) return;
     const s = auth.guard(req, res, url);
     if (!s) return;
@@ -430,7 +499,7 @@ const server = http.createServer(async (req, res) => {
 });
 
 store.load();
-server.listen(config.WEB_PORT, () => console.log(`Accounts on port ${config.WEB_PORT}${webmail.configured() ? `, with WebMail at ${webmail.base}` : ''}`));
+server.listen(config.WEB_PORT, () => console.log(`Accounts on port ${config.WEB_PORT}${webmail.configured() ? `, with WebMail at ${webmail.base()}` : ''}`));
 
 // Compare with WebMail's mailboxes now and then (adds people made in WebMail).
 setInterval(() => P.reconcile({ force: true }).catch((e) => console.error('comparing with WebMail:', e.message)), Math.max(1, config.SYNC_MINUTES) * 60e3).unref();

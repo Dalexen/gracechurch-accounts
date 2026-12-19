@@ -33,9 +33,14 @@ A name Accounts doesn't know yet is asked of WebMail too: if WebMail accepts
 it (a mailbox made in WebMail a minute ago), the person is added at once.
 
 A **one-time password** (three words and a number) stops working after
-`OTP_DAYS`. Until the person chooses their own (in WebMail if they have a
-mailbox, otherwise on Accounts' My account page), apps don't accept it and
-get no verifier for them.
+`OTP_DAYS`. It's always checked against Accounts' own verifier, even for
+people with a mailbox, so WebMail isn't needed for it. Apps get
+`403 { code: "choose-password" }` for it: their sign-in page asks the person
+to choose their own password, and sends it with
+`POST /api/auth/choose { username, password: <one-time>, newPassword }`.
+Accounts saves it (and in WebMail, for people with a mailbox) and answers
+like a sign-in. People can also choose it in WebMail or on Accounts' My
+account page. Until then, apps get no verifier for them.
 
 ## How an app connects
 
@@ -55,13 +60,18 @@ Each app's `lib/signin.js` does this when `ACCOUNTS_URL` is set:
 4. **Check a sign-in.** `POST /api/auth/check { username, password }`.
    Accounts checks the password (above), whether the person is turned off,
    and their role for that app, and answers
-   `{ ok: true, user: { username, displayName, email, role } }` or an error.
+   `{ ok: true, user: { username, displayName, email, role } }` or an error
+   (`code: "choose-password"` for a right one-time password).
 
 If an app's id is unknown (removed on the Apps page), it gets 401 and asks to
 join again. An app that's waiting or refused gets `code: "app-not-allowed"`
 and uses its other ways of signing people in.
 
-All of `/api/` answers only home-network and VPN addresses.
+All of `/api/` answers only home-network and VPN addresses. The protocol is
+documented for other apps in the
+[Accounts API](https://github.com/Dalexen/gracechurch-accounts-api)
+repository; apps other than the home ones may send `about` and `adminOnly`
+when they join, and once allowed they're listed on each person's page.
 
 ## When Accounts is off
 
@@ -97,4 +107,13 @@ them to other apps. Their mail still arrives.
 Accounts uses the same `lib/signin.js` as the other apps, with its own check
 (`verify`). Everyone on the list may sign in to see My account; only people
 with the Administrator role for Accounts see People, Apps and Activity.
-Without `WEBMAIL_URL`, the first visit asks for the administrator's password.
+## First-use setup
+
+On a new install (no `WEBMAIL_URL` and no administrator password yet) every
+page leads to `/welcome`: a welcome, then the administrator's sign-in. Either
+WebMail's address (checked, then saved in `accounts.json` as
+`settings.webmailUrl`; the `WEBMAIL_URL` setting wins over it) or a password
+for Accounts' own `admin`. After signing in, the administrator sees
+`/welcome/apps` (Accounts' address, how to connect each app, Allow buttons)
+and `/welcome/people`, until **Finish** sets `onboarded`. Installs from before
+this existed, with apps or people already, count as set up.

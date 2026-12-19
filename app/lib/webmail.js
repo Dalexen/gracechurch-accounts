@@ -13,25 +13,26 @@
 const config = require('./config');
 const store = require('./store');
 
-const base = String(config.WEBMAIL_URL || '').trim().replace(/\/+$/, '');
+// WEBMAIL_URL, or the address typed during first-use setup (saved in accounts.json).
+const base = () => String(config.WEBMAIL_URL || store.load().settings.webmailUrl || '').trim().replace(/\/+$/, '');
 
 // WebMail's entry in the list of apps, if it has joined and been allowed.
 function linkedApp() {
-  if (!base) return null;
+  if (!base()) return null;
   return Object.values(store.load().apps).find((a) => a.app === 'webmail' && a.status === 'approved' && a.provisionKey) || null;
 }
 // True if Accounts can add and change mailboxes.
 const linked = () => Boolean(linkedApp());
 // True if WebMail checks passwords (WEBMAIL_URL is set).
-const configured = () => Boolean(base);
+const configured = () => Boolean(base());
 
 // Ask WebMail whether a user name and password are right.
 // Returns { reachable: false } or { reachable: true, status, ok, admin, user, error }.
 async function check(username, password) {
-  if (!base) return { reachable: false };
+  if (!base()) return { reachable: false };
   let r;
   try {
-    r = await fetch(base + '/api/auth/check', {
+    r = await fetch(base() + '/api/auth/check', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ username, password }),
@@ -49,7 +50,7 @@ async function provision(method, p, body) {
   if (!app) throw new Error('WebMail isn\u2019t connected to Accounts yet (see the Apps page).');
   let r;
   try {
-    r = await fetch(base + '/api/provision/' + p, {
+    r = await fetch(base() + '/api/provision/' + p, {
       method,
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${app.provisionKey}` },
       body: body ? JSON.stringify(body) : undefined,
@@ -61,8 +62,18 @@ async function provision(method, p, body) {
   return j;
 }
 
+// True if a WebMail answers at this address (for first-use setup).
+async function answers(addr) {
+  try {
+    const r = await fetch(String(addr).replace(/\/+$/, '') + '/api/auth/check', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}', signal: AbortSignal.timeout(6000),
+    });
+    return r.status < 500 && r.status !== 404;
+  } catch { return false; }
+}
+
 module.exports = {
-  base, linked, configured, check,
+  base, linked, configured, check, answers,
   listMailboxes: () => provision('GET', 'users'),
   createMailbox: ({ username, displayName, password, oneTime }) => provision('POST', 'create', { username, displayName, password, oneTime }),
   setPassword: ({ username, password, oneTime }) => provision('POST', 'password', { username, password, oneTime }),

@@ -8,7 +8,7 @@ commented throughout.
 | `compose.yaml` | Docker Compose for any server: port 8094, `./data`. |
 | `zimaos/compose.yaml` | The same for ZimaOS/CasaOS import; downloads the app code from the GitHub release; WebMail's address. |
 | `Dockerfile` | `node:22-alpine` and the app code. Nothing else is needed. |
-| `app/server.js` | The web server: the pages (People, a person, Apps, Activity, My account, first-start setup) and the API for the other apps (join, directory, sign-in check, WebMail's password changes). |
+| `app/server.js` | The web server: the pages (People, a person, Apps, Activity, My account, first-use setup at /welcome) and the API for the other apps (join, directory, sign-in check, choosing a password after a one-time password, WebMail's password changes). |
 | `app/lib/config.js` | Settings from environment variables. |
 | `app/lib/util.js` | HTML escaping, reading forms and JSON, responses, CSRF tokens, the home-network check, app keys, rate limiting, one-time passwords and the password rule. |
 | `app/lib/store.js` | `accounts.json`: people, apps and the activity list. |

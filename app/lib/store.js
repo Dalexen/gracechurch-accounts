@@ -21,6 +21,8 @@
 //       status: "pending" | "approved" | "denied",
 //       ip, firstSeen, lastSeen } }
 //   mailDomain: "localmail.example.com"        // WebMail's domain, for showing addresses
+//   settings: { webmailUrl }                   // chosen during first-use setup (WEBMAIL_URL wins)
+//   onboarded: true                            // first-use setup finished (or skipped)
 //   log: [{ at, text }]                        // the newest 300 changes
 //
 // Written safely: to a temporary file first, then renamed over the old one.
@@ -39,6 +41,9 @@ function load() {
   state.apps = state.apps && typeof state.apps === 'object' ? state.apps : {};
   state.log = Array.isArray(state.log) ? state.log : [];
   state.mailDomain = state.mailDomain || '';
+  state.settings = state.settings && typeof state.settings === 'object' ? state.settings : {};
+  // Installs from before first-use setup existed (apps or people already there) count as set up.
+  if (typeof state.onboarded !== 'boolean') state.onboarded = Object.keys(state.apps).length > 0 || Object.keys(state.people).length > 1;
   // The administrator always exists. Their password is WebMail's admin
   // password (learned at their first sign-in), or one set here.
   if (!state.people.admin) {
