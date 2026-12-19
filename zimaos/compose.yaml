@@ -1,0 +1,66 @@
+# =============================================================================
+# Accounts (codename Gracechurch) for ZimaOS / CasaOS.
+# In the dashboard: App Store › Custom install (the "+" button) › Import, paste
+# this file, Install. The app downloads its own code from GitHub the first
+# time it starts.
+#   The list of people:  /DATA/AppData/gracechurch/data
+# Its pages: http://accounts.local or http://<server>:8094
+# Then, in each other home app's settings, set ACCOUNTS_URL to
+# http://<this server>:8094 and allow the app on Accounts' Apps page.
+# =============================================================================
+name: gracechurch
+services:
+  gracechurch:
+    container_name: gracechurch-accounts
+    image: node:22-alpine
+    working_dir: /app
+    restart: unless-stopped
+    # Install (or update) the app code from the GitHub release, then start it.
+    command:
+      - /bin/sh
+      - -c
+      - |
+        set -e
+        # The version to install. Written out in full on each line below, because ZimaOS
+        # expands "$" variables in this command a second time, which would blank them.
+        if [ "$$(cat /app/VERSION 2>/dev/null)" != "1.0.0" ]; then
+          echo "Installing Accounts 1.0.0"
+          rm -rf /tmp/ga && mkdir -p /tmp/ga
+          wget -qO- "https://github.com/Dalexen/gracechurch-accounts/archive/refs/tags/v1.0.0.tar.gz" | tar xz -C /tmp/ga
+          rm -rf /app/* && cp -r /tmp/ga/*/app/. /app/ && echo "1.0.0" > /app/VERSION
+        fi
+        exec node server.js
+    ports:
+      - target: 8094
+        published: "8094"
+        protocol: tcp
+    environment:
+      TZ: UTC
+      # WebMail's address (empty = Accounts on its own, with its own admin password).
+      WEBMAIL_URL: http://192.168.12.147:8085
+    volumes:
+      - type: bind
+        source: /DATA/AppData/gracechurch/app
+        target: /app
+      - type: bind
+        source: /DATA/AppData/gracechurch/data
+        target: /data
+
+x-casaos:
+  architectures:
+    - amd64
+    - arm64
+  main: gracechurch
+  author: Gracechurch Accounts contributors
+  developer: Gracechurch Accounts contributors
+  category: Utilities
+  title:
+    en_us: Accounts
+  tagline:
+    en_us: One sign-in for all your home apps
+  description:
+    en_us: Keeps one list of people for WebMail, Arcade, Podcasts, Wiki, Backups, NetBoot and Network, and which apps each person may use. Every app keeps working on its own when Accounts is off.
+  icon: https://raw.githubusercontent.com/Dalexen/gracechurch-accounts/main/app/public/icon.svg
+  scheme: http
+  port_map: "8094"
+  index: /

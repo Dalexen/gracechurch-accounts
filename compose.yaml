@@ -1,0 +1,20 @@
+# =============================================================================
+# Accounts (codename Gracechurch) with Docker Compose.
+#   docker compose up -d      then open http://<this server>:8094
+# =============================================================================
+services:
+  gracechurch:
+    build: .
+    container_name: gracechurch-accounts
+    restart: unless-stopped
+    ports:
+      - "8094:8094"
+    environment:
+      TZ: UTC
+      # WebMail's address: people with a mailbox sign in with their WebMail
+      # password, "admin" with the WebMail admin password, and new people can
+      # get an email address. Leave empty to use Accounts on its own (the first
+      # visit then asks for an admin password).
+      WEBMAIL_URL: ""
+    volumes:
+      - ./data:/data

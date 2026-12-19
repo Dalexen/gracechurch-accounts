@@ -1,0 +1,43 @@
+/* ===========================================================================
+   style.css — Accounts' own additions (codename Gracechurch) to the shared
+   Classic Live theme (classic.css). Names start with "ga-".
+   =========================================================================== */
+
+/* Small app logos in the People list and on a person's page. */
+.ga-logo { display: inline-flex; width: 20px; height: 20px; vertical-align: middle; margin-right: 3px; }
+.ga-logo svg { width: 20px; height: 20px; }
+.ga-apps { white-space: nowrap; }
+.ga-appname { display: inline-flex; align-items: center; gap: 2px; margin: 0 10px 4px 0; }
+
+/* Coloured labels: Administrator, Turned off, One-time password... */
+.ga-pill { display: inline-block; padding: 1px 8px; border-radius: 9px; font-size: 11px; background: #eef2f7; color: #44546a; border: 1px solid #d5dde8; }
+.ga-pill.ok { background: #e9f6e5; color: #2f6b1f; border-color: #c7e5bb; }
+.ga-pill.warn { background: #fff6dc; color: #7a5a00; border-color: #f0dc9c; }
+.ga-pill.bad { background: #fde9e7; color: #9b2a1f; border-color: #f1c4be; }
+.ga-pill.blue { background: #e7f0fb; color: #1d4f8c; border-color: #c4d8f1; }
+
+/* Forms */
+.ga-form { max-width: 560px; }
+.ga-check { display: flex; align-items: center; gap: 6px; margin: 5px 0; }
+.ga-check input { margin: 0; }
+.ga-fieldset { border: 1px solid #d5dde8; border-radius: 4px; margin: 12px 0; padding: 6px 12px 10px; }
+.ga-fieldset legend { padding: 0 4px; color: #1d4f8c; font-weight: bold; }
+.ga-pw { margin-left: 24px; width: 260px; max-width: calc(100% - 24px); }
+.ga-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 10px; }
+.ga-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.ga-inline { display: inline; }
+.ga-role { min-width: 140px; }
+.ga-grow { width: 100%; }
+
+/* Fact tables: "User name   noah" */
+.ga-facts { border-collapse: collapse; margin: 2px 0 8px; }
+.ga-facts th { text-align: left; font-weight: normal; color: #5b6b80; padding: 3px 16px 3px 0; vertical-align: top; white-space: nowrap; }
+.ga-facts td { padding: 3px 0; }
+.ga-big { font-size: 15px; padding: 2px 6px; }
+
+/* The one-time password box stands out. */
+.ga-otp { border-color: #e3c25b; }
+.ga-otp .cl-box-title { background: linear-gradient(#fff8dd, #fbecb5); color: #6b4e00; }
+
+/* Waiting apps */
+.ga-pending td { background: #fffbea; }
