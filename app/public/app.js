@@ -1,8 +1,8 @@
 /* ===========================================================================
    app.js — the little scripting Accounts' pages use. Everything works
    without it.
-     • Adding a person: the password box is only needed for "Set it now",
-       so it is switched on and off with the choice.
+     • Adding a person: typing in the password box chooses "Set it now";
+       choosing a one-time password empties the box.
    "Are you sure?" questions come from dialog.js (forms with data-confirm).
    =========================================================================== */
 (function () {
@@ -10,12 +10,12 @@
   const pw = document.querySelector('.ga-pw');
   const modes = document.querySelectorAll('input[name="mode"]');
   if (pw && modes.length) {
+    const setMode = document.querySelector('input[name="mode"][value="set"]');
     const update = () => {
-      const set = document.querySelector('input[name="mode"][value="set"]').checked;
-      pw.disabled = !set;
-      pw.required = set;
-      if (!set) pw.value = '';
+      pw.required = setMode.checked;
+      if (!setMode.checked) pw.value = '';
     };
+    pw.addEventListener('input', () => { if (pw.value && !setMode.checked) { setMode.checked = true; update(); } });
     modes.forEach((m) => m.addEventListener('change', update));
     update();
   }

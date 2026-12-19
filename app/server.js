@@ -264,7 +264,8 @@ async function pages(req, res, url, s, csrf) {
     if (P.find(username)) return back(`${username} is already taken.`);
     const mailbox = form.mailbox === 'on';
     if (mailbox && !webmail.linked()) return back('WebMail isn\u2019t connected to Accounts, so it can\u2019t make an email address right now.');
-    const oneTime = form.mode !== 'set';
+    // A typed password counts as "Set it now", whichever choice was left ticked.
+    const oneTime = form.mode !== 'set' && !String(form.password || '');
     const password = oneTime ? U.oneTimePassword() : String(form.password || '');
     if (!oneTime && U.passwordProblem(password)) return back(U.passwordProblem(password));
     let email = '';
