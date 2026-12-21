@@ -11,6 +11,8 @@
 //       mustChange: false,                     // signed in with a one-time password; must choose one
 //       otpExpires: null,                      // when that one-time password stops working
 //       disabled: false,                       // turned off: can't sign in anywhere
+//       guest: false, expires: null,           // a guest, and when their account ends (ISO time or null)
+//       home: { theme, hidden: [], links: [] } // their own landing page choices
 //       roles: { arcade: "user", netboot: "none", ... },   // what they may do in each app
 //       seen: { arcade: "2026-12-18T...", ... },           // last sign-in, per app
 //       createdAt } }
@@ -19,9 +21,14 @@
 //       keyHash,                               // SHA-256 of the key the app made (the key stays there)
 //       provisionKey,                          // WebMail only: the key for calling WebMail back
 //       status: "pending" | "approved" | "denied",
+//       port,                                  // the port its pages answer on (sent when it joins)
 //       ip, firstSeen, lastSeen } }
 //   mailDomain: "localmail.example.com"        // WebMail's domain, for showing addresses
-//   settings: { webmailUrl }                   // chosen during first-use setup (WEBMAIL_URL wins)
+//   settings: { webmailUrl,                    // chosen during first-use setup (WEBMAIL_URL wins)
+//       closed: { "<app>": true },             // apps closed to everyone but administrators
+//       guestApps: ["arcade", ...],            // the apps new guests get
+//       landing: { enabled, title, message, guestMessage, wifiName, wifiPassword,
+//                  links: [{ label, url, guests }], urls: { "<app>": "http://…" } } }
 //   onboarded: true                            // first-use setup finished (or skipped)
 //   log: [{ at, text }]                        // the newest 300 changes
 //

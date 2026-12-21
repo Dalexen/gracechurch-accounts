@@ -4,7 +4,10 @@
 // the home apps, with which apps each person may use.
 //
 // One web server (port 8094) serves:
-//  • the pages: People, a person's page, Apps, Activity and My account;
+//  • the pages: People, a person's page, App access, Apps, Landing page,
+//    Activity and My account, and the landing page itself (/home, or
+//    http://home.local), which visitors can see without signing in;
+//  • the Accounts API (built in): its page /developers and the clients;
 //  • the API the other apps use (home network and VPN only):
 //      POST /api/apps/join       an app asks to connect (the administrator allows it on the Apps page)
 //      GET  /api/directory       an allowed app copies the people who may use it
@@ -34,6 +37,9 @@ const STATIC = {
   '/dialog.js': ['dialog.js', 'text/javascript; charset=utf-8'],
   '/app.js': ['app.js', 'text/javascript; charset=utf-8'],
   '/icon.svg': ['icon.svg', 'image/svg+xml'],
+  // The Accounts API's clients, for apps built on it (also in the API's repository).
+  '/developers/accounts-client.js': ['dev/accounts-client.js', 'text/javascript; charset=utf-8'],
+  '/developers/accounts_client.py': ['dev/accounts_client.py', 'text/x-python; charset=utf-8'],
 };
 
 // ---------------------------------------------------------------------------
@@ -47,6 +53,8 @@ const auth = signin.create({
   cookie: 'ga_session',
   dataDir: config.DATA_DIR,
   page: V.signinPage,
+  homeUrl: '/home',
+  updates: { repo: 'Dalexen/gracechurch-accounts' },
   intro: () => (webmail.configured()
     ? 'Sign in with your home account: the same user name and password as WebMail.</p><p class="cl-small cl-muted">Administrator? Use the user name <strong>admin</strong> and the WebMail admin password.'
     : 'Sign in with your home account.</p><p class="cl-small cl-muted">Administrator? Use the user name <strong>admin</strong>.'),
@@ -124,6 +132,7 @@ async function api(req, res, p) {
     // Apps from the Accounts API may say what they are, and that only administrators use them.
     const about = String(b.about || '').trim().slice(0, 60);
     const adminOnly = b.adminOnly === true;
+    const port = Number.isInteger(b.port) && b.port > 0 && b.port < 65536 ? b.port : null;   // where its pages answer
     if (!/^[a-f0-9]{12}$/.test(id) || !/^[a-z0-9-]{1,30}$/.test(app) || !/^[a-f0-9]{64}$/.test(keyHash)) return U.json(res, { error: 'Bad request.' }, 400);
     const apps = store.load().apps;
     const known = apps[id];
@@ -139,7 +148,7 @@ async function api(req, res, p) {
     if (app === 'webmail' && typeof b.provisionKey === 'string' && /^[A-Za-z0-9_-]{20,100}$/.test(b.provisionKey)) {
       store.update((s) => { s.apps[id].provisionKey = b.provisionKey; });
     }
-    store.update((s) => { s.apps[id].lastSeen = new Date().toISOString(); s.apps[id].ip = ip; s.apps[id].name = name; });
+    store.update((s) => { s.apps[id].lastSeen = new Date().toISOString(); s.apps[id].ip = ip; s.apps[id].name = name; if (port) s.apps[id].port = port; });
     return U.json(res, { appStatus: store.load().apps[id].status });
   }
 
@@ -223,6 +232,43 @@ async function api(req, res, p) {
 }
 
 // ---------------------------------------------------------------------------
+// The landing page: where each app's tile goes.
+// ---------------------------------------------------------------------------
+const landing = () => ({ enabled: false, title: '', message: '', guestMessage: '', wifiName: '', wifiPassword: '', links: [], urls: {}, ...(store.load().settings.landing || {}) });
+// The host the visitor used (no port), for apps on this same server.
+function visitorHost(req) {
+  const h = String(req.headers.host || '').replace(/:\d+$/, '');
+  if (/^[0-9.]+$/.test(h) || /^\[[0-9a-f:]+\]$/i.test(h)) return h;
+  return config.LAN_IP || h;
+}
+const sameServer = (ip) => !ip || /^(127\.|::1|::ffff:127\.|172\.(1[6-9]|2\d|3[01])\.|::ffff:172\.(1[6-9]|2\d|3[01])\.)/.test(ip);
+// Each app's address: the administrator's choice, else worked out from where it connected from.
+function appUrls(req) {
+  const out = {};
+  const host = visitorHost(req);
+  for (const a of Object.values(store.load().apps)) {
+    if (a.status !== 'approved' || out[a.app]) continue;
+    const port = a.port || P.PORTS[a.app];
+    if (!port) continue;
+    const ip = String(a.ip || '').replace(/^::ffff:/, '');
+    out[a.app] = `http://${sameServer(ip) ? host : ip}:${port}`;
+  }
+  out.accounts = `http://${host}:${config.WEB_PORT}`;
+  return out;
+}
+const goodUrl = (u) => /^https?:\/\/[^\s"'<>]{1,300}$/i.test(String(u || '').trim());
+function homeData(req, person) {
+  const l = landing();
+  const urls = { ...appUrls(req), ...Object.fromEntries(Object.entries(l.urls || {}).filter(([, u]) => goodUrl(u))) };
+  const all = P.allApps();
+  const tiles = person ? Object.keys(all).filter((id) => id !== 'accounts' && P.roleFor(person, id) !== 'none' && urls[id])
+    .map((id) => ({ id, name: all[id].name, about: all[id].about, logo: all[id].logo, url: urls[id] })) : [];
+  if (person) tiles.push({ id: 'accounts', name: 'My account', about: 'Password and apps', logo: 'accounts', url: '/me' });
+  const links = (l.links || []).filter((x) => goodUrl(x.url) && (person || x.guests));
+  return { landing: l, tiles, links };
+}
+
+// ---------------------------------------------------------------------------
 // The pages.
 // ---------------------------------------------------------------------------
 
@@ -270,8 +316,24 @@ async function pages(req, res, url, s, csrf) {
     return back('Your new password is saved. Use it in every home app.', 'ok');
   }
 
+  // ---- The landing page, arranged by each person ----
+  if (p === '/home/customize' && req.method === 'POST') {
+    const all = P.allApps();
+    const hidden = Object.keys(all).filter((id) => form['show_' + id] !== 'on');
+    const links = [];
+    for (let i = 0; i < 12; i++) {
+      const label = String(form['my_label_' + i] || '').trim().slice(0, 40);
+      const url = String(form['my_url_' + i] || '').trim();
+      if (label && goodUrl(url)) links.push({ label, url });
+    }
+    store.update(() => { me.home = { theme: V.THEMES[form.theme] ? form.theme : 'sky', hidden, links }; });
+    setFlash(s, 'Your page is saved.');
+    return U.redirect(res, '/home');
+  }
+  if (p === '/developers' && req.method === 'GET') return U.html(res, V.developersPage({ csrf, admin, selfUrl: selfUrl(req), pending }));
+
   if (!admin) {
-    if (p === '/') return U.redirect(res, '/me');
+    if (p === '/') return U.redirect(res, '/home');
     return U.html(res, V.errorPage({ csrf, admin, title: 'Not allowed', message: 'Only administrators can open this page.' }), 403);
   }
 
@@ -299,7 +361,7 @@ async function pages(req, res, url, s, csrf) {
     const people = Object.values(st.people).sort((a, b) => (a.username === 'admin' ? -1 : b.username === 'admin' ? 1 : a.displayName.localeCompare(b.displayName)));
     const f = takeFlash(s);
     const webmailJoined = Object.values(st.apps).some((a) => a.app === 'webmail');
-    return U.html(res, V.peoplePage({ csrf, people, apps: { webmailJoined }, webmail: webmail.linked(), mailDomain: st.mailDomain, flashMsg: f.msg, flashKind: f.kind, otp: f.otp, pending }));
+    return U.html(res, V.peoplePage({ csrf, people, apps: { webmailJoined }, webmail: webmail.linked(), mailDomain: st.mailDomain, flashMsg: f.msg, flashKind: f.kind, otp: f.otp, pending, guestApps: st.settings.guestApps || P.GUEST_APPS }));
   }
   if (p === '/people' && req.method === 'POST') {
     const back = (msg, kind = 'error') => { setFlash(s, msg, kind); return U.redirect(res, '/'); };
@@ -339,8 +401,92 @@ async function pages(req, res, url, s, csrf) {
     return U.redirect(res, oneTime ? '/' : '/people/' + encodeURIComponent(username));
   }
 
+  // ---- Guests ----
+  if (p === '/guests' && req.method === 'POST') {
+    const back = (msg, kind = 'error') => { setFlash(s, msg, kind); return U.redirect(res, '/'); };
+    const username = P.cleanUsername(form.username);
+    const displayName = String(form.displayName || '').trim().slice(0, 80);
+    if (!username) return back('Use lowercase letters, numbers, dots, dashes or underscores for the user name (up to 41).');
+    if (!displayName) return back('Enter their name.');
+    if (P.RESERVED.has(username)) return back(`"${username}" is reserved. Choose another user name.`);
+    if (P.find(username)) return back(`${username} is already taken.`);
+    const typed = String(form.password || '');
+    const password = typed || U.oneTimePassword();
+    if (typed && U.passwordProblem(typed)) return back(U.passwordProblem(typed));
+    const days = Number(form.days);
+    const expires = days > 0 ? new Date(Date.now() + days * 864e5).toISOString() : null;
+    const chosen = Object.keys(P.allApps()).filter((a) => form['app_' + a] === 'on');
+    store.update((st) => {
+      st.people[username] = {
+        username, displayName, email: '', aliases: [], mailbox: false, verifier: { ...signin.scryptHash(password), at: Date.now() },
+        mustChange: false, otpExpires: null, disabled: false, guest: true, expires, roles: P.guestRoles(chosen), seen: {}, createdAt: new Date().toISOString(),
+      };
+    });
+    store.event(`Added the guest ${displayName} (${username})${expires ? ` until ${expires.slice(0, 10)}` : ''}`);
+    setFlash(s, `${displayName} can sign in now.`, 'ok', typed ? null : { username, email: '', displayName, password, expires: expires || '', guest: true });
+    return U.redirect(res, typed ? '/people/' + encodeURIComponent(username) : '/');
+  }
+
+  // ---- App access: everyone × every app ----
+  if (p === '/access' && req.method === 'GET') {
+    const st = store.load();
+    const people = Object.values(st.people).sort((a, b) => Number(Boolean(a.guest)) - Number(Boolean(b.guest)) || a.displayName.localeCompare(b.displayName));
+    const f = takeFlash(s);
+    return U.html(res, V.accessPage({ csrf, people, flashMsg: f.msg, flashKind: f.kind, pending, closedApps: st.settings.closed || {} }));
+  }
+  if (p === '/access' && req.method === 'POST') {
+    const all = P.allApps();
+    const st = store.load();
+    let changed = 0;
+    store.update((x) => {
+      x.settings.closed = Object.fromEntries(Object.keys(all).filter((a) => a !== 'accounts' && form['closed_' + a] === 'on').map((a) => [a, true]));
+      for (const person of Object.values(x.people)) {
+        if (person.username === 'admin') continue;
+        for (const a of Object.keys(all)) {
+          if (a === 'accounts' || form[`seen_${person.username}__${a}`] !== '1') continue;
+          const want = form[`can_${person.username}__${a}`] === 'on';
+          const cur = (person.roles || {})[a] || P.roleFor(person, a);
+          const next = !want ? 'none' : cur !== 'none' ? cur : (all[a].adminOnly ? 'admin' : 'user');
+          if ((person.roles || {})[a] !== next) { person.roles = { ...(person.roles || {}), [a]: next }; changed += 1; }
+        }
+      }
+    });
+    for (const person of Object.values(st.people)) if (P.roleFor(person, 'accounts') === 'none') auth.endFor(person.username);
+    store.event(`Changed app access (${changed} change${changed === 1 ? '' : 's'})`);
+    setFlash(s, 'Saved. Apps pick up the change within five minutes.');
+    return U.redirect(res, '/access');
+  }
+
+  // ---- Landing page settings ----
+  if (p === '/landing' && req.method === 'GET') {
+    const f = takeFlash(s);
+    return U.html(res, V.landingSettingsPage({ csrf, landing: landing(), appUrls: appUrls(req), guestApps: store.load().settings.guestApps || P.GUEST_APPS, flashMsg: f.msg, flashKind: f.kind, pending, homeHref: `http://${visitorHost(req)}:${config.WEB_PORT}/home` }));
+  }
+  if (p === '/landing' && req.method === 'POST') {
+    const all = P.allApps();
+    const links = [];
+    for (let i = 0; i < 30; i++) {
+      const label = String(form['link_label_' + i] || '').trim().slice(0, 40);
+      const url = String(form['link_url_' + i] || '').trim();
+      if (label && goodUrl(url)) links.push({ label, url, guests: form['link_guests_' + i] === 'on' });
+    }
+    const urls = {};
+    for (const a of Object.keys(all)) { const u = String(form['url_' + a] || '').trim(); if (goodUrl(u)) urls[a] = u; }
+    const text = (k, n) => String(form[k] || '').trim().slice(0, n);
+    store.update((st) => {
+      st.settings.landing = {
+        enabled: form.enabled === 'on', title: text('title', 60), message: text('message', 400), guestMessage: text('guestMessage', 400),
+        wifiName: text('wifiName', 64), wifiPassword: text('wifiPassword', 64), links: links.slice(0, 24), urls,
+      };
+      st.settings.guestApps = Object.keys(all).filter((a) => form['guest_' + a] === 'on');
+    });
+    store.event('Changed the landing page');
+    setFlash(s, landing().enabled ? 'Saved. The landing page is on.' : 'Saved. The landing page is off.');
+    return U.redirect(res, '/landing');
+  }
+
   // ---- One person ----
-  const pm = p.match(/^\/people\/([a-z0-9._-]+)(?:\/(name|access|reset|off|on|remove))?$/);
+  const pm = p.match(/^\/people\/([a-z0-9._-]+)(?:\/(name|access|reset|off|on|remove|ends))?$/);
   if (pm) {
     const person = store.load().people[pm[1]];
     if (!person) return U.html(res, V.errorPage({ csrf, admin, title: 'Not found', message: 'There is no one with that user name.' }), 404);
@@ -364,8 +510,17 @@ async function pages(req, res, url, s, csrf) {
       store.event(`Renamed ${person.username} to ${displayName}`);
       return back('Saved.');
     }
+    if (action === 'ends') {
+      const days = Number(form.days);
+      const expires = days > 0 ? new Date(Date.now() + days * 864e5).toISOString() : days < 0 ? new Date().toISOString() : null;
+      store.update(() => { person.expires = expires; });
+      if (days < 0) auth.endFor(person.username);
+      store.event(`${person.displayName} (${person.username}): guest account ${days < 0 ? 'ended' : expires ? `ends ${expires.slice(0, 10)}` : 'has no end date'}`);
+      return back(days < 0 ? 'The guest account has ended. Apps sign them out within five minutes.' : 'Saved.');
+    }
     if (action === 'access') {
       const roles = rolesFromForm(form, person);
+      if (person.guest) for (const [a, r] of Object.entries(roles)) if (r === 'admin' || (P.appInfo(a).adminOnly && r !== 'none')) roles[a] = P.appInfo(a).adminOnly ? 'none' : 'user';
       store.update(() => { person.roles = roles; });
       if (P.roleFor(person, 'accounts') === 'none') auth.endFor(person.username);
       store.event(`Changed the apps ${person.displayName} (${person.username}) can use`);
@@ -475,7 +630,7 @@ const server = http.createServer(async (req, res) => {
     const ip = U.clientIp(req);
     if (!config.ALLOW_PUBLIC && !U.isPrivate(ip)) return U.send(res, 403, 'Accounts only answers on your own network.', { 'Content-Type': 'text/plain' });
 
-    if (p === '/health') return U.json(res, { ok: true });
+    if (p === '/health') return U.json(res, { ok: true, app: 'accounts', api: 1 });
     if (STATIC[p]) {
       const [file, type] = STATIC[p];
       return U.send(res, 200, fs.readFileSync(path.join(PUBLIC, file)), { 'Content-Type': type, 'Cache-Control': 'public, max-age=300' });
@@ -487,6 +642,19 @@ const server = http.createServer(async (req, res) => {
       if (p !== '/login') return U.redirect(res, '/welcome');
     }
     if (await auth.handle(req, res, url)) return;
+    // The landing page: /home, or the front page at http://home.local. Visitors
+    // (not signed in) see it too, when it's turned on.
+    const homeHost = /^home\./i.test(String(req.headers.host || ''));
+    if ((p === '/home' || (p === '/' && homeHost)) && req.method === 'GET') {
+      const s0 = auth.current(req);
+      const person = s0 ? store.load().people[s0.username] : null;
+      if (!landing().enabled && !person) return U.redirect(res, '/login?next=%2Fhome');
+      const csrf0 = U.csrfToken(req, res);
+      const { landing: l, tiles, links } = homeData(req, person);
+      const f = s0 ? takeFlash(s0) : {};
+      return U.html(res, V.homePage({ csrf: csrf0, landing: l, person, tiles, links, customize: url.searchParams.get('customize') === '1', flashMsg: f.msg, flashKind: f.kind,
+        signinHeader: s0 ? auth.headerHtml(s0, auth.csrf(req, res)) : '' }));
+    }
     const s = auth.guard(req, res, url);
     if (!s) return;
     const csrf = U.csrfToken(req, res);

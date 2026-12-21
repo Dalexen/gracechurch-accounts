@@ -14,6 +14,12 @@
 //  • "admin": the WebMail admin password when WEBMAIL_URL is set (learned
 //    the same way), or a password set here.
 //  • People without a mailbox ("app-only"): the verifier is all there is.
+//
+// Guests are people with guest: true. They never manage anything (no
+// administrator access), can't use the administrators-only apps, and may
+// have an end date (expires), after which they can't sign in.
+// The administrator can also close an app to everyone but administrators
+// (settings.closed), without changing anyone's own choices.
 // ============================================================================
 const { scryptHash, scryptVerify } = require('./signin');
 const config = require('./config');
@@ -31,8 +37,14 @@ const APPS = {
   netboot: { name: 'NetBoot', logo: 'netboot', adminOnly: true, about: 'Network booting' },
   network: { name: 'Network', logo: 'network', adminOnly: true, about: '.local names' },
   vms: { name: 'Virtual Machines', logo: 'vms', adminOnly: false, about: 'Virtual machines' },
+  torrents: { name: 'Torrents', logo: 'torrents', adminOnly: false, about: 'Downloads' },
+  assistant: { name: 'Assistant', logo: 'assistant', adminOnly: false, about: 'Local AI chat' },
   accounts: { name: 'Accounts', logo: 'accounts', adminOnly: false, about: 'These pages' },
 };
+// Where each home app usually answers (for the landing page's links).
+const PORTS = { webmail: 8085, netboot: 8086, arcade: 8087, podcasts: 8088, wiki: 8090, network: 8092, backups: 8093, accounts: 8094, vms: 8095, torrents: 8098, assistant: 8100 };
+// The apps a new guest gets, unless the administrator chose others (settings.guestApps).
+const GUEST_APPS = ['arcade', 'podcasts', 'wiki'];
 const ROLES = ['none', 'user', 'admin'];
 const RESERVED = new Set(['admin', 'administrator', 'root', 'postmaster', 'abuse', 'hostmaster', 'webmaster', 'mailer-daemon', 'noreply', 'no-reply']);
 
@@ -54,19 +66,32 @@ function allApps() {
 }
 const appInfo = (appId) => APPS[appId] || customApps()[appId] || { name: appId, logo: 'network', adminOnly: false, about: '' };
 
+// True once a guest's end date has passed.
+const expired = (person) => Boolean(person && person.guest && person.expires && Date.now() > Date.parse(person.expires));
+// Apps the administrator closed to everyone but administrators.
+const closed = (appId) => Boolean((store.load().settings.closed || {})[appId]);
+
 // What `person` may do in `appId`: "none", "user" or "admin".
 function roleFor(person, appId) {
   if (!person) return 'none';
   if (person.username === 'admin') return 'admin';
+  if (expired(person)) return 'none';
   const info = appInfo(appId);
   const set = (person.roles || {})[appId];
-  let role = ROLES.includes(set) ? set : (info.adminOnly ? 'none' : 'user');
+  let role = ROLES.includes(set) ? set : (info.adminOnly || person.guest ? 'none' : 'user');
   if (info.adminOnly && role === 'user') role = 'admin';   // in these apps, using = managing
+  if (person.guest) role = info.adminOnly ? 'none' : role === 'none' ? 'none' : 'user';   // guests never manage
+  if (role === 'user' && closed(appId) && appId !== 'accounts') role = 'none';
   return role;
 }
 // The roles a new person gets: every app for everyone, except the admin-only ones.
 function defaultRoles() {
   return Object.fromEntries(Object.entries(allApps()).map(([id, a]) => [id, a.adminOnly ? 'none' : 'user']));
+}
+// The roles a new guest gets: the guest apps only (Accounts too, for their own page).
+function guestRoles(chosen) {
+  const list = Array.isArray(chosen) ? chosen : (store.load().settings.guestApps || GUEST_APPS);
+  return Object.fromEntries(Object.entries(allApps()).map(([id, a]) => [id, id === 'accounts' || (!a.adminOnly && list.includes(id)) ? 'user' : 'none']));
 }
 
 // A tidy user name, or '' if it isn't one.
@@ -163,6 +188,7 @@ async function verify(typed, password) {
 }
 function finish(person) {
   if (person.disabled) return { ok: false, status: 403, error: 'This account is turned off. Ask your administrator.' };
+  if (expired(person)) return { ok: false, status: 403, error: 'This guest account has ended. Ask your administrator.' };
   return { ok: true, person };
 }
 
@@ -210,4 +236,4 @@ async function reconcile({ force = false } = {}) {
   return { ok: true };
 }
 
-module.exports = { APPS, allApps, ROLES, RESERVED, appInfo, roleFor, defaultRoles, cleanUsername, find, verify, seen, setPassword, reconcile, upsertFromWebmail, learn };
+module.exports = { APPS, PORTS, GUEST_APPS, allApps, ROLES, RESERVED, appInfo, roleFor, defaultRoles, guestRoles, expired, closed, cleanUsername, find, verify, seen, setPassword, reconcile, upsertFromWebmail, learn };

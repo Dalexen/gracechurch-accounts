@@ -38,6 +38,16 @@ same user name and password.
   [Kympton Virtual Machines](https://github.com/Dalexen/kympton-vms)).
 - Plain Node.js with no npm packages; every line is commented.
 
+
+## What's new in 1.1.0
+
+- **Updates itself**: an Updates page for administrators checks GitHub for new releases, installs one with a click, and can install them by itself at night (3–5 a.m.).
+- **Remember this computer**: a box on the sign-in page keeps you signed in on that device for 30 days.
+- **App access**: one grid of people and apps; close an app to everyone but administrators.
+- **Guests**: guest accounts with an end date, using only the apps you pick (Arcade, Podcasts and Wiki by default).
+- **Home page**: a customizable landing page for the home network (Wi-Fi details, links, a welcome message), with each person's apps as tiles; visitors see it too if you want.
+- **Accounts API page**: the clients and the protocol for building your own apps, served by Accounts. The home apps on the same server connect to Accounts by themselves.
+
 ## Install on ZimaOS or CasaOS
 
 App Store › Custom install › **Import**, paste [zimaos/compose.yaml](zimaos/compose.yaml),
